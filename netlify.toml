@@ -1,0 +1,6 @@
+[build]
+  command = "pnpm install --frozen-lockfile && pnpm build && pnpm --filter @dpft/runtime exec vite build playground"
+  publish = "packages/runtime/playground/dist"
+
+[build.environment]
+  NODE_VERSION = "22"
