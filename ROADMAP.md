@@ -27,19 +27,24 @@
 - **Готово, когда:** можно открыть Studio по Netlify-урлу, руками собрать
   сцену из примитивов и подвигать объект в вьюпорте.
 
-## Этап 3 — Аккаунты (Netlify Functions + Netlify Database)
-- Схема БД: `users(id, email, password_hash, created_at)`.
-- Функции `register.mts` / `login.mts` / `me.mts` / `logout.mts`, сессия —
-  httpOnly signed-cookie.
+## Этап 3 — Аккаунты (Fastify API + Postgres на своём VPS)
+- `services/api`: Fastify, Docker + docker-compose (`api` + `postgres`),
+  reverse-proxy (Caddy) для TLS на поддомене (например `api.<домен>`).
+- Схема БД: `users(id, email, password_hash, created_at)`, миграции в
+  `services/api/migrations`.
+- Роуты `POST /auth/register`, `POST /auth/login`, `GET /auth/me`,
+  `POST /auth/logout`, сессия — httpOnly cookie.
 - Экран логина/регистрации в `apps/site`, Studio проверяет сессию через
-  `me` и требует логин для сохранения проекта.
+  `/auth/me` и требует логин для сохранения проекта. CORS на API открыт
+  только для origin `site`/`studio`.
 - **Готово, когда:** можно зарегистрироваться, зайти, увидеть себя залогиненным
-  и в Studio, и на сайте (общая Netlify Database).
+  и в Studio, и на сайте (общий Postgres на VPS).
 
 ## Этап 4 — Сохранение проектов
-- Таблица `projects(id, owner_id, name, updated_at)` + Netlify Blobs для
-  тела сцены (`.dpft-scene` — JSON из `packages/protocol`).
-- Функции `save-project`, `list-projects`, `load-project` (проверка
+- Таблица `projects(id, owner_id, name, updated_at)`, тело сцены
+  (`.dpft-scene` — JSON из `packages/protocol`) — в Postgres (jsonb) или на
+  файловом volume VPS.
+- Роуты `POST /projects`, `GET /projects`, `GET /projects/:id` (проверка
   владельца по сессии).
 - Экран «Мои проекты» в Studio (открыть/создать/сохранить).
 - **Готово, когда:** можно закрыть вкладку, зайти заново, открыть свой
@@ -64,16 +69,17 @@
   RigidBody и увидеть, как она падает и сталкивается.
 
 ## Этап 7 — Публикация и плеер
-- `.dpft-pkg` (сцена + ассеты + скомпилированные скрипты), функция
-  `publish-game.mts` кладёт пакет в Netlify Blobs, запись в `games`.
+- `.dpft-pkg` (сцена + ассеты + скомпилированные скрипты), роут
+  `POST /games/publish` на `services/api` кладёт пакет на VPS-volume,
+  запись в `games`.
 - `apps/player` — тонкий раннер, встраивается в `apps/site` через
-  `<iframe sandbox>` на отдельном origin.
+  `<iframe sandbox>` на отдельном origin, качает пакет с API.
 - Каталог игр и страница игры на `apps/site`.
 - **Готово, когда:** игру, сделанную в Studio, можно опубликовать и открыть
   по публичной ссылке — это первая версия «сайта типа Roblox».
 
 ## Этап 8 — За пределами MVP
-- Мультиплеер (отдельный always-on сервис вне Netlify, authoritative-сервер).
+- Мультиплеер (WS-сервер рядом с `services/api` на том же VPS, authoritative-сервер).
 - Монетизация (виртуальная валюта, покупки внутри игр).
 - Социальные функции (друзья, лайки/комментарии, чат).
 - WebGPU-бэкенд рендерера как опция.

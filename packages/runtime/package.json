@@ -1,0 +1,27 @@
+{
+  "name": "@dpft/runtime",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts",
+    "dev": "tsup src/index.ts --format esm --dts --watch",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src"
+  },
+  "dependencies": {
+    "@dpft/assets": "workspace:*",
+    "@dpft/core": "workspace:*",
+    "@dpft/physics": "workspace:*",
+    "@dpft/protocol": "workspace:*",
+    "@dpft/renderer": "workspace:*",
+    "@dpft/scene": "workspace:*",
+    "@dpft/scripting": "workspace:*"
+  },
+  "devDependencies": {
+    "tsup": "^8.3.5",
+    "typescript": "^5.7.2"
+  }
+}

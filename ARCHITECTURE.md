@@ -39,11 +39,11 @@
 | Импорт ассетов       | glTF 2.0 как основной формат меша/сцены                     |
 | Скриптинг            | собственный язык (см. раздел 6), исполняется в Web Worker    |
 | Сайт (платформа)     | Vite/React SPA (site), хостится как статический сайт на Netlify |
-| Хостинг              | Netlify: apps/site и apps/studio — отдельные Netlify-проекты (статика + CDN) |
-| Бэкенд платформы     | Netlify Functions (`netlify/functions/*.mts`) — register/login, каталог, загрузка игр |
-| База данных          | Netlify Database (`@netlify/database`, Postgres/Neon, авто-провижининг + миграции) |
-| Хранилище ассетов     | Netlify Blobs — опубликованные `.dpft-pkg` (сцена+ассеты+скрипты) |
-| Реалтайм/мультиплеер | Отдельный сервис вне Netlify (WS не живёт в serverless-функциях) — не в MVP |
+| Хостинг статики       | Netlify: apps/site, apps/studio, apps/player — отдельные Netlify-проекты (статика + CDN) |
+| Бэкенд платформы     | Node.js/Fastify API (`services/api`) на собственном VPS, в Docker |
+| База данных          | Postgres в Docker на том же VPS (том/volume для персистентности) |
+| Хранилище ассетов     | Файловая система VPS (volume) на старте; MinIO (S3-совместимый) — если понадобится масштабирование |
+| Реалтайм/мультиплеер | Тот же VPS может держать WS-сервер (не serverless) — не в MVP, но хостинг для этого уже есть |
 
 WebGL2, а не сразу WebGPU — потому что поддержка WebGPU в браузерах пока
 не повсеместна; абстракция рендерера (`IRenderBackend`) должна с первого дня
@@ -91,12 +91,15 @@ WebGL2, а не сразу WebGPU — потому что поддержка Web
 ```
 dpft/
 ├── apps/
-│   ├── studio/                 # редактор (SPA, Vite) — свой Netlify-проект
-│   │   └── netlify/functions/  # save/load проекта, публикация игры
-│   ├── player/                  # standalone-раннер опубликованных игр (iframe-контент)
-│   └── site/                    # платформа (Vite/React SPA) — свой Netlify-проект
-│       ├── netlify/functions/   # register, login, me, games-list, get-game
-│       └── netlify/database/migrations/  # схема users/games/game_versions
+│   ├── studio/          # редактор (SPA, Vite) — свой Netlify-проект, только статика
+│   ├── player/          # standalone-раннер опубликованных игр (iframe-контент)
+│   └── site/            # платформа (Vite/React SPA) — свой Netlify-проект, только статика
+├── services/
+│   └── api/             # Fastify API: auth, проекты, каталог игр — деплоится на VPS в Docker
+│       ├── src/
+│       ├── migrations/  # SQL-миграции схемы (users/projects/games)
+│       ├── Dockerfile
+│       └── docker-compose.yml   # api + postgres (+ volume для ассетов)
 ├── packages/
 │   ├── core/           # ECS, math, event bus, time/loop
 │   ├── scene/          # граф сцены, компоненты, сериализация
@@ -113,11 +116,13 @@ dpft/
 └── ROADMAP.md
 ```
 
-`site` и `studio` — два независимых Netlify-проекта (разные домены), каждый
-со своими функциями; оба смотрят на одну и ту же Netlify Database
-(shared connection string через env vars), так что сессия пользователя и
-таблица игр общие. Отдельного `services/api` не заводим — serverless-функции
-Netlify и есть API-слой, лишний долгоживущий backend не нужен.
+Хостинг разделён по природе нагрузки: `site`, `studio` и `player` — чистая
+статика (HTML/JS/WASM), для неё Netlify (бесплатный CDN, нет смысла тащить
+на VPS). Всё, что требует состояния — БД, сессии, файлы пользователей —
+живёт в `services/api` на собственном VPS в Docker (Postgres + Fastify API,
+опционально WS-сервер для мультиплеера позже). Сайт и Studio обращаются к
+API по HTTPS на отдельном домене/поддомене (значит, нужен CORS на API и
+TLS-сертификат на VPS, например через Caddy/Traefik или nginx+certbot).
 
 Разделение пакетов движка сразу отражает границы, которые понадобятся для
 безопасности и переиспользования: `scripting` и `physics` — потенциально
@@ -198,39 +203,44 @@ Netlify и есть API-слой, лишний долгоживущий backend 
 - Play-in-editor: запускает `packages/runtime` прямо во viewport, без
   отдельного окна — то же самое, что увидит игрок.
 
-## 8. Платформа (сайт) — хостинг на Netlify
+## 8. Платформа (сайт) — гибридный хостинг (Netlify + собственный VPS)
 
-Сайт и студия — статические SPA, backend — Netlify Functions + Netlify
-Database + Netlify Blobs. Отдельного долгоживущего сервера нет, всё
-serverless:
+Статика (`site`, `studio`, `player`) — на Netlify. Всё, что требует
+состояния (БД, сессии, файлы игр) — на собственном VPS, в Docker
+(`services/api`, Postgres, opционально WS-сервер позже). Причина такого
+разделения: статике не нужен сервер под управлением пользователя (CDN
+Netlify бесплатно и без обслуживания), а долгоживущему API/БД, наоборот,
+нужен полный контроль (свои бэкапы, версия Postgres, будущий WS-сервер для
+мультиплеера) — то, что VPS даёт, а serverless-функции нет.
 
-- **Аутентификация (свой email/пароль, без Netlify Identity — он
-  deprecated)**:
-  - `netlify/functions/register.mts` — принимает email+пароль, хэширует
-    (argon2/bcrypt), пишет в таблицу `users` через `@netlify/database`.
-  - `netlify/functions/login.mts` — проверяет хэш, выдаёт сессию как
-    httpOnly `Secure` signed-cookie (или короткоживущий JWT + refresh).
-  - `netlify/functions/me.mts` — читает cookie, отдаёт текущего юзера
-    (нужно для Studio и site, чтобы знать, кто залогинен).
-  - Миграции схемы в `netlify/database/migrations/*/migration.sql`
-    (таблицы `users`, `games`, `game_versions`).
-- **Studio** (`apps/studio`) — отдельный Netlify-проект (свой домен/поддомен),
-  чистая статика; после логина обращается к тем же функциям `/api/*`, чтобы
-  сохранить/загрузить проект (`.dpft-scene`/`.dpft-pkg` в Netlify Blobs).
-- **Публикация игры**: Studio дергает `netlify/functions/publish-game.mts`,
-  та кладёт пакет в Netlify Blobs и создаёт/обновляет запись в `games` в
-  Netlify Database.
-- **Каталог/страница игры** (`apps/site`) — читает список игр из БД через
-  функцию, страница игры встраивает `apps/player` в изолированном iframe
-  (`sandbox` атрибут, отдельный origin/поддомен) — критично для
-  безопасности (см. раздел 9), плеер скачивает пакет игры напрямую из
-  Netlify Blobs (публичный URL или через функцию с проверкой доступа, если
-  игра приватная).
+- **Аутентификация (свой email/пароль)**:
+  - `services/api`: Fastify-роуты `POST /auth/register`, `POST /auth/login`,
+    `GET /auth/me`, `POST /auth/logout`.
+  - Пароли — argon2id, сессия — httpOnly `Secure SameSite=None` cookie
+    (кросс-доменная, так как API на своём домене, а сайт/Studio — на
+    Netlify) или JWT в cookie + refresh-токен.
+  - Таблица `users(id, email, password_hash, created_at)`, миграции лежат в
+    `services/api/migrations`.
+- **Studio** (`apps/studio`) — чистая статика на Netlify; после логина ходит
+  на `https://api.<домен>/...` (CORS настроен только на origin сайта/Studio),
+  чтобы сохранить/загрузить проект (`.dpft-scene` в БД/на диске API).
+- **Публикация игры**: Studio дергает `POST /games/publish` на API, тот
+  сохраняет `.dpft-pkg` (файловый volume на VPS, позже — S3/MinIO при
+  масштабировании) и создаёт/обновляет запись в таблице `games`.
+- **Каталог/страница игры** (`apps/site`) — читает список игр через
+  `GET /games`, страница игры встраивает `apps/player` в изолированном
+  iframe (`sandbox` атрибут, отдельный origin/поддомен) — критично для
+  безопасности (см. раздел 9); плеер скачивает пакет игры с API
+  (`GET /games/:id/package`, публично или с проверкой доступа для приватных
+  игр).
+- **Инфраструктура на VPS**: `docker-compose.yml` поднимает `api` + `postgres`
+  (+ volume под пакеты игр); реверс-прокси (Caddy — самый простой вариант,
+  автоматический TLS) терминирует HTTPS и проксирует на контейнер API.
 
 Не в MVP, но заложено архитектурно: монетизация (виртуальная валюта,
-покупки внутри игр), социальные функции (друзья, чат), мультиплеер — для
-него потребуется отдельный always-on сервис вне Netlify (WebSocket-сервер),
-Netlify тут выступает только как раздатчик статики и REST-API для CRUD.
+покупки внутри игр), социальные функции (друзья, чат), мультиплеер — тот же
+VPS в перспективе может держать WS-сервер рядом с API, никакой миграции
+инфраструктуры для этого не потребуется.
 
 ## 9. Безопасность и sandboxing
 
