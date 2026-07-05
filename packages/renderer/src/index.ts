@@ -1,2 +1,2 @@
-/** IRenderBackend + WebGL2 implementation. Implemented in Stage 1. */
-export const PACKAGE_NAME = "@dpft/renderer";
+export * from "./types.js";
+export * from "./webgl2-backend.js";

@@ -1,2 +1,3 @@
-/** Transform hierarchy and built-in components. Implemented in Stage 1. */
-export const PACKAGE_NAME = "@dpft/scene";
+export * from "./components.js";
+export * from "./geometry.js";
+export * from "./scene.js";

@@ -1,2 +1,3 @@
-/** ECS, math and the game loop. Implemented in Stage 1. */
-export const PACKAGE_NAME = "@dpft/core";
+export * from "./ecs.js";
+export * from "./loop.js";
+export * from "./math.js";
